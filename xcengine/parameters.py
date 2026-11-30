@@ -16,6 +16,7 @@ logging.basicConfig(level=logging.INFO)
 class NotebookParameters:
 
     params: dict[str, tuple[type | str, Any]]
+    params_and_inversions: dict[str, tuple[type | str, Any]]
     cwl_params: dict[str, tuple[type | str, Any]]
     dataset_inputs: list[str]
     config_var_name: ClassVar[str] = "xcengine_config"
@@ -27,8 +28,18 @@ class NotebookParameters:
         config: dict[str, Any] | None = None,
     ):
         self.params = params
+        self.params_and_inversions = self.add_inversions()
         self.config = {} if config is None else config
         self.make_cwl_params()
+
+    def add_inversions(self):
+        params_and_inversions = self.params.copy()
+        for p, (type_, default_) in self.params.items():
+            if type_ is bool:
+                inverted = "no_" + p
+                if inverted not in self.params:
+                    params_and_inversions[inverted] = (bool, not default_)
+        return params_and_inversions
 
     def make_cwl_params(self) -> None:
         self.dataset_inputs = []
@@ -152,20 +163,20 @@ class NotebookParameters:
     def get_cwl_workflow_inputs(self) -> dict[str, dict[str, Any]]:
         return {
             var_name: self.get_cwl_workflow_input(var_name)
-            for var_name in self.params
+            for var_name in self.params_and_inversions
         }
 
     def get_cwl_step_inputs(self) -> dict[str, str]:
-        return {var_name: var_name for var_name in self.params}
+        return {var_name: var_name for var_name in self.params_and_inversions}
 
     def get_cwl_commandline_inputs(self) -> dict[str, dict[str, Any]]:
         return {
             var_name: self.get_cwl_commandline_input(var_name)
-            for var_name in self.params
+            for var_name in self.params_and_inversions
         }
 
     def get_cwl_workflow_input(self, var_name: str) -> dict[str, Any]:
-        type_, default_ = self.params[var_name]
+        type_, default_ = self.params_and_inversions[var_name]
         return {
             "label": var_name,
             "doc": var_name,
