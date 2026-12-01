@@ -13,12 +13,31 @@ logging.basicConfig(level=logging.INFO)
 
 
 class NotebookParameters:
+    """
+    Represents the parameters supported by an xcengine-generated script.
+    Typically, an instance will be generated either from notebook code using
+    `from_code` method when a script is generated, or from a pre-generated YAML
+    file using `from_yaml_file` when the generated script is run. A
+    `NotebookParameters` instance can generate the required CWL boilerplate
+    for an EOAP supporting its parameters, and parse environment variables
+    and command-line arguments to set parameters at run-time.
 
+    For any boolean parameter <PARAM>, NotebookParameters will support a
+    corresponding inverted parameter no_<PARAM> (unless it already exists),
+    allowing boolean parameters with a default value of `True` to be disabled
+    by specifying the relevant "no_" parameter via environment variable,
+    command line (for which the prefix becomes "no-"), or CWL parameter.
+    """
+
+    # Parameters corresponding to input notebook or YAML file
     params: dict[str, tuple[type | str, Any]]
+    # Parameters including generated inverted boolean parameters
+    params_and_inversions: dict[str, tuple[type | str, Any]]
     cwl_params: dict[str, tuple[type | str, Any]]
     dataset_inputs: list[str]
-    config_var_name: ClassVar[str] = "xcengine_config"
     config: dict[str, Any]
+    config_var_name: ClassVar[str] = "xcengine_config"
+    env_var_prefix: ClassVar[str] = "xce_"
     stage_in_parameter: str | None = None
 
     def __init__(
@@ -28,10 +47,24 @@ class NotebookParameters:
         stage_in_parameter: str | None = None
     ):
         self.params = params
+        self.params_and_inversions = self.add_inversions()
         self.config = {} if config is None else config
         if stage_in_parameter:
             self.stage_in_parameter = stage_in_parameter
         self.make_cwl_params()
+
+    def add_inversions(self):
+        params_and_inversions = self.params.copy()
+        for p, (type_, default_) in self.params.items():
+            if type_ is bool:
+                inverted = "no_" + p
+                if inverted not in self.params:
+                    # The default for the "no_<x>"-parameter must always
+                    # be False. If it's True, the CWL runner will always
+                    # supply the "--no-<x>" argument to the script, so
+                    # <x> will always be False in the Python code.
+                    params_and_inversions[inverted] = (bool, False)
+        return params_and_inversions
 
     def make_cwl_params(self) -> None:
         self.dataset_inputs = []
@@ -158,20 +191,20 @@ class NotebookParameters:
     def get_cwl_workflow_inputs(self) -> dict[str, dict[str, Any]]:
         return {
             var_name: self.get_cwl_workflow_input(var_name)
-            for var_name in self.params
+            for var_name in self.params_and_inversions
         }
 
     def get_cwl_step_inputs(self) -> dict[str, str]:
-        return {var_name: var_name for var_name in self.params}
+        return {var_name: var_name for var_name in self.params_and_inversions}
 
     def get_cwl_commandline_inputs(self) -> dict[str, dict[str, Any]]:
         return {
             var_name: self.get_cwl_commandline_input(var_name)
-            for var_name in self.params
+            for var_name in self.params_and_inversions
         }
 
     def get_cwl_workflow_input(self, var_name: str) -> dict[str, Any]:
-        type_, default_ = self.params[var_name]
+        type_, default_ = self.params_and_inversions[var_name]
         return {
             "label": var_name,
             "doc": var_name,
@@ -215,21 +248,38 @@ class NotebookParameters:
 
     def read_params_from_env(self) -> dict[str, Any]:
         values = {}
+
+        def parse_value(param_type, env_var_value):
+            return (
+                env_var_value.lower() not in {"false", "0", ""}
+                if param_type is bool
+                else param_type(env_var_value)
+            )
+
         for param_name, (type_, _) in self.params.items():
-            env_var_name = "xce_" + param_name
-            if env_var_name in os.environ:
-                val = os.environ[env_var_name]
-                values[param_name] = (
-                    val.lower() not in {"false", "0", ""}
-                    if type_ is bool
-                    else type_(val)
+            var_name = self.env_var_prefix + param_name
+            if var_name in os.environ:
+                values[param_name] = parse_value(type_, os.environ[var_name])
+        for (
+            inv_param_name,
+            param_name,
+        ) in self.inverted_boolean_params().items():
+            inv_var_name = self.env_var_prefix + inv_param_name
+            if inv_var_name in os.environ:
+                values[param_name] = not parse_value(
+                    self.params[param_name][0], os.environ[inv_var_name]
                 )
+
         return values
 
     def read_params_from_cli(self, args: list[str]) -> dict[str, Any]:
         values = {}
+
+        def make_arg_name(param_name: str) -> str:
+            return "--" + param_name.replace("_", "-")
+
         for param_name, (type_, _) in self.params.items():
-            arg_name = "--" + param_name.replace("_", "-")
+            arg_name = make_arg_name(param_name)
             if arg_name in args and not self._is_xarray_dataset(type_):
                 match type_:
                     case builtins.bool:
@@ -240,12 +290,35 @@ class NotebookParameters:
                         values[param_name] = type_(
                             args[args.index(arg_name) + 1]
                         )
+        for (
+            inverted_name,
+            plain_name,
+        ) in self.inverted_boolean_params().items():
+            arg_name = make_arg_name(inverted_name)
+            if arg_name in args:
+                # An inverted parameter overrides the corresponding "plain"
+                # parameter by design: if the plain parameter has a default
+                # of True, the CWL runner will always supply it as a CLI
+                # argument, so the inverted parameter must take precedence
+                # to allow the user to set the underlying variable to False.
+                values[plain_name] = False
+
+
         sip = self.stage_in_parameter
         if sip in self.cwl_params and f"--{sip}" in args:
             self.read_datasets_from_product(
                 args[args.index(f"--{sip}") + 1], values
             )
         return values
+
+    def inverted_boolean_params(self) -> dict[str, str]:
+        result = {}
+        for param_name, (type_, default_) in self.params.items():
+            if type_ is bool:
+                inverted_name = "no_" + param_name
+                if inverted_name not in self.params:
+                    result[inverted_name] = param_name
+        return result
 
     def read_datasets_from_product(
         self, stage_in: pathlib.Path | str, values: dict[str, Any]
