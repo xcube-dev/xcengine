@@ -30,9 +30,14 @@ class _Bounds:
     @classmethod
     def from_ds(cls, ds) -> "_Bounds":
         """
+        Determine bounds from an object's `attrs` dictionary.
+        The keys `geospatial_lon_min`, `geospatial_lat_min`,
+        `geospatial_lon_max`, and `geospatial_lat_max` are used.
 
-        :param ds:
-        :return:
+        :param ds: any object which has an attribute `attrs` supporting the
+        Python mapping interface
+        :return: bounds determined from the object's attributes if possible,
+        otherwise a default set of bounds
         """
         keys = [
             "geospatial_" + k
