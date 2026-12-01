@@ -280,7 +280,7 @@ class ImageBuilder:
             env_def = self.export_conda_env()
 
         LOGGER.info("Adding any additional required packages to environment.")
-        extra_packages = ["yaml"]  # always needed for parameter data files
+        extra_packages = ["pyyaml"]  # always needed for parameter data files
         if with_eoap:
             extra_packages.append("pystac")  # for stage-in / stage-out
             if any(
