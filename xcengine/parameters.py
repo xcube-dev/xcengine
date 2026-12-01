@@ -59,7 +59,11 @@ class NotebookParameters:
             if type_ is bool:
                 inverted = "no_" + p
                 if inverted not in self.params:
-                    params_and_inversions[inverted] = (bool, not default_)
+                    # The default for the "no_<x>"-parameter must always
+                    # be False. If it's True, the CWL runner will always
+                    # supply the "--no-<x>" argument to the script, so
+                    # <x> will always be False in the Python code.
+                    params_and_inversions[inverted] = (bool, False)
         return params_and_inversions
 
     def make_cwl_params(self) -> None:
@@ -292,6 +296,11 @@ class NotebookParameters:
         ) in self.inverted_boolean_params().items():
             arg_name = make_arg_name(inverted_name)
             if arg_name in args:
+                # An inverted parameter overrides the corresponding "plain"
+                # parameter by design: if the plain parameter has a default
+                # of True, the CWL runner will always supply it as a CLI
+                # argument, so the inverted parameter must take precedence
+                # to allow the user to set the underlying variable to False.
                 values[plain_name] = False
 
 

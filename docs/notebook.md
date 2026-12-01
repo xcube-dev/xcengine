@@ -44,8 +44,8 @@ if the parameters cell contains
 extra_processing: bool = True
 ```
 
-then xcengine-generated scripts, images, and EOAPs will support not only
-the parameter `extra_processing`, but also an additional parameter
+then xcengine-generated scripts, container images, and EOAPs will support
+not only the parameter `extra_processing`, but also an additional parameter
 `no_extra_processing`. (In accordance with the usual conventions, the
 corresponding command-line arguments will be `--extra-processing` and
 `--no-extra-processing`.) Setting `no_extra_processing` to true causes the

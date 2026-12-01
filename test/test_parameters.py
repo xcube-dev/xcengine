@@ -136,7 +136,7 @@ def test_parameters_get_commandline_inputs(notebook_parameters):
         },
         "no_some_bool": {
             "type": "boolean",
-            "default": True,
+            "default": False,
             "label": "no_some_bool",
             "doc": "no_some_bool",
             "inputBinding": {"prefix": "--no-some-bool"},
@@ -257,7 +257,7 @@ def test_parameters_get_workflow_inputs(notebook_parameters):
         },
         "no_some_bool": {
             "type": "boolean",
-            "default": True,
+            "default": False,
             "label": "no_some_bool",
             "doc": "no_some_bool",
         },
