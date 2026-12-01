@@ -34,6 +34,26 @@ parameters when xcengine generates the Application Package.
 
 This tagging convention is similar to the one used by [papermill](https://papermill.readthedocs.io/).
 
+### Automatically generated inverted boolean parameters
+
+For each boolean parameter defined in the notebook, xcengine will create
+a complementary, inverted parameter prefixed with `no_`. So, for example,
+if the parameters cell contains
+
+```python
+extra_processing: bool = True
+```
+
+then xcengine-generated scripts, images, and EOAPs will support not only
+the parameter `extra_processing`, but also an additional parameter
+`no_extra_processing`. (In accordance with the usual conventions, the
+corresponding command-line arguments will be `--extra-processing` and
+`--no-extra-processing`.) Setting `no_extra_processing` to true causes the
+variable `extra_processing` in the notebook code to be set to `False`, and
+vice versa. This feature is particularly useful for a boolean parameter
+with a default value of `True`, which can then be disabled by setting the
+corresponding inverted "`no_`" parameter
+
 ## Configuring xcengine
 
 As well as parameters, the parameters cell can contain an **xcengine
