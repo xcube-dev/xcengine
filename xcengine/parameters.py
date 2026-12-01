@@ -14,13 +14,31 @@ logging.basicConfig(level=logging.INFO)
 
 
 class NotebookParameters:
+    """
+    Represents the parameters supported by an xcengine-generated script.
+    Typically, an instance will be generated either from notebook code using
+    `from_code` method when a script is generated, or from a pre-generated YAML
+    file using `from_yaml_file` when the generated script is run. A
+    `NotebookParameters` instance can generate the required CWL boilerplate
+    for an EOAP supporting its parameters, and parse environment variables
+    and command-line arguments to set parameters at run-time.
 
+    For any boolean parameter <PARAM>, NotebookParameters will support a
+    corresponding inverted parameter no_<PARAM> (unless it already exists),
+    allowing boolean parameters with a default value of `True` to be disabled
+    by specifying the relevant "no_" parameter via environment variable,
+    command line (for which the prefix becomes "no-"), or CWL parameter.
+    """
+
+    # Parameters corresponding to input notebook or YAML file
     params: dict[str, tuple[type | str, Any]]
+    # Parameters including generated inverted boolean parameters
     params_and_inversions: dict[str, tuple[type | str, Any]]
     cwl_params: dict[str, tuple[type | str, Any]]
     dataset_inputs: list[str]
-    config_var_name: ClassVar[str] = "xcengine_config"
     config: dict[str, Any]
+    config_var_name: ClassVar[str] = "xcengine_config"
+    env_var_prefix: ClassVar[str] = "xce_"
 
     def __init__(
         self,
@@ -220,15 +238,28 @@ class NotebookParameters:
 
     def read_params_from_env(self) -> dict[str, Any]:
         values = {}
+
+        def parse_value(param_type, env_var_value):
+            return (
+                env_var_value.lower() not in {"false", "0", ""}
+                if param_type is bool
+                else param_type(env_var_value)
+            )
+
         for param_name, (type_, _) in self.params.items():
-            env_var_name = "xce_" + param_name
-            if env_var_name in os.environ:
-                val = os.environ[env_var_name]
-                values[param_name] = (
-                    val.lower() not in {"false", "0", ""}
-                    if type_ is bool
-                    else type_(val)
+            var_name = self.env_var_prefix + param_name
+            if var_name in os.environ:
+                values[param_name] = parse_value(type_, os.environ[var_name])
+        for (
+            inv_param_name,
+            param_name,
+        ) in self.inverted_boolean_params().items():
+            inv_var_name = self.env_var_prefix + inv_param_name
+            if inv_var_name in os.environ:
+                values[param_name] = not parse_value(
+                    self.params[param_name][0], os.environ[inv_var_name]
                 )
+
         return values
 
     def read_params_from_cli(self, args: list[str]) -> dict[str, Any]:

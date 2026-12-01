@@ -489,3 +489,22 @@ def test_inverted_boolean_cli_arg():
     bar_vals = params.read_params_from_cli(["execute.py", "--bar", "--no-bar"])
     assert bar_vals["bar"]
     assert bar_vals["no_bar"]
+
+
+def test_inverted_boolean_env_var():
+    params = NotebookParameters(
+        {
+            "foo": (bool, True),
+            "bar": (bool, False),
+            "no_bar": (bool, False),
+        }
+    )
+    os.environ.update(
+        {
+            NotebookParameters.env_var_prefix + k: v
+            for k, v in {
+                "no_foo": "True",
+            }.items()
+        }
+    )
+    assert not params.read_params_from_env()["foo"]
