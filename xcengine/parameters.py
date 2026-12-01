@@ -6,7 +6,6 @@ import pathlib
 import typing
 from typing import Any, ClassVar, cast
 
-import xarray as xr
 import yaml
 
 LOGGER = logging.getLogger(__name__)
@@ -39,15 +38,19 @@ class NotebookParameters:
     config: dict[str, Any]
     config_var_name: ClassVar[str] = "xcengine_config"
     env_var_prefix: ClassVar[str] = "xce_"
+    stage_in_parameter: str | None = None
 
     def __init__(
         self,
         params: dict[str, tuple[type | str, Any]],
         config: dict[str, Any] | None = None,
+        stage_in_parameter: str | None = None
     ):
         self.params = params
         self.params_and_inversions = self.add_inversions()
         self.config = {} if config is None else config
+        if stage_in_parameter:
+            self.stage_in_parameter = stage_in_parameter
         self.make_cwl_params()
 
     def add_inversions(self):
@@ -64,12 +67,12 @@ class NotebookParameters:
         self.cwl_params = {}
         for param_name in self.params:
             type_, default = self.params[param_name]
-            if type_ is xr.Dataset:
+            if self._is_xarray_dataset(type_):
                 self.dataset_inputs.append(param_name)
             else:
                 self.cwl_params[param_name] = self.cwl_type(type_), default
-        if self.dataset_inputs:
-            self.cwl_params["product"] = "Directory", None
+        if self.dataset_inputs and self.stage_in_parameter:
+            self.cwl_params[self.stage_in_parameter] = "Directory", None
 
     @classmethod
     def from_code(
@@ -93,7 +96,10 @@ class NotebookParameters:
 
         def convert_type(yaml_spec: str) -> type | str:
             match yaml_spec:
-                case "int" | "float" | "bool" | "str" | "Dataset":
+                case "int" | "float" | "bool" | "str":
+                    return eval(yaml_spec, globals(), {})
+                case "Dataset":
+                    import xarray as xr
                     return eval(yaml_spec, globals(), {"Dataset": xr.Dataset})
                 case "Directory":
                     return "Directory"
@@ -270,7 +276,7 @@ class NotebookParameters:
 
         for param_name, (type_, _) in self.params.items():
             arg_name = make_arg_name(param_name)
-            if arg_name in args and type_ != xr.Dataset:
+            if arg_name in args and not self._is_xarray_dataset(type_):
                 match type_:
                     case builtins.bool:
                         values[param_name] = True
@@ -288,9 +294,11 @@ class NotebookParameters:
             if arg_name in args:
                 values[plain_name] = False
 
-        if "product" in self.cwl_params and "--product" in args:
+
+        sip = self.stage_in_parameter
+        if sip in self.cwl_params and f"--{sip}" in args:
             self.read_datasets_from_product(
-                args[args.index("--product") + 1], values
+                args[args.index(f"--{sip}") + 1], values
             )
         return values
 
@@ -332,7 +340,7 @@ class NotebookParameters:
                 f"{', '.join(missing)}"
             )
         for param_name, (type_, _) in self.params.items():
-            if type_ is xr.Dataset:
+            if self._is_xarray_dataset(type_):
                 values[param_name] = self.read_staged_in_dataset(
                     stage_in_path, catalog, param_name
                 )
@@ -342,8 +350,9 @@ class NotebookParameters:
         stage_in_path: pathlib.Path,
         catalog: "pystac.Catalog",
         param_name: str,
-    ) -> xr.Dataset:
+    ) -> Any:
         import pystac
+        import xarray as xr
 
         item_links = [link for link in catalog.links if link.rel == "item"]
         item = next(
@@ -383,3 +392,12 @@ class NotebookParameters:
             for node in ast.walk(ast.parse(code))
             if isinstance(node, ast.AnnAssign)
         }
+
+    @staticmethod
+    def _is_xarray_dataset(type_: Any):
+        # Check type without requiring xarray in the environment.
+        # For now, we don't support subtypes, just explicit xr.Dataset.
+        try:
+            return type_.__name__ == "Dataset" and type_.__module__ == "xarray.core.dataset"
+        except AttributeError:
+            return False
